@@ -41,6 +41,7 @@ CACHE = DATA / "cache"
 CONFIG_FILE = DATA / "config.json"
 ENGINE_FILE = DATA / "engine.json"
 LOG_FILE = DATA / "siphon.log"
+WINDOW_PROFILE = DATA / "window"     # browser profiles Siphon's own window runs in, one per browser
 
 DEFAULT_PORT = 8790
 MAX_PARALLEL = 3
@@ -48,6 +49,12 @@ MAX_PARALLEL = 3
 # assez pour voir qu'il a abouti, pas assez pour s'y attarder.
 PRIVATE_GRACE = 8
 IDLE_EXIT_SECONDS = 10 * 60          # quit when no page has polled for this long and nothing runs
+# Once Siphon's own window is closed, a much shorter wait. Still over a minute:
+# a browser tab left in the background may only poll once a minute.
+WINDOW_EXIT_SECONDS = 90
+WINDOW_SIZE = (860, 900)             # first opening; after that the window keeps what you gave it
+WINDOW_MIN = (480, 420)
+OPEN_IN = ("window", "tab")
 ENGINE_UPDATE_EVERY = 20 * 3600      # yt-dlp: check roughly daily
 DENO_UPDATE_EVERY = 7 * 24 * 3600    # deno: weekly is plenty
 INFO_TIMEOUT = 150
@@ -1764,6 +1771,94 @@ def choose_folder(current: str, title: str) -> str | None:
     return str(Path(out)) if out else None
 
 
+def find_app_browser() -> tuple[str, str] | None:
+    """(name, executable) of a Chromium browser that can draw Siphon in a window
+    of its own (--app).
+
+    Edge comes last: every Windows has it, but in a fresh profile it signs in
+    with the Windows account by itself and asks to sync, which a plain tool
+    window has no business doing. Firefox has no such mode, so a Firefox-only
+    machine keeps the tab.
+    """
+    if IS_WIN:
+        names = (("chrome", r"Google\Chrome\Application\chrome.exe"),
+                 ("brave", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+                 ("chromium", r"Chromium\Application\chrome.exe"),
+                 ("edge", r"Microsoft\Edge\Application\msedge.exe"))
+        roots = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+        for key, name in names:
+            for root in filter(None, roots):
+                if (Path(root) / name).is_file():
+                    return key, str(Path(root) / name)
+        return None
+    if IS_MAC:
+        apps = (("chrome", "Google Chrome"), ("brave", "Brave Browser"), ("chromium", "Chromium"),
+                ("edge", "Microsoft Edge"))
+        for key, app in apps:
+            for base in (Path("/Applications"), Path.home() / "Applications"):
+                exe = base / f"{app}.app" / "Contents" / "MacOS" / app
+                if exe.is_file():
+                    return key, str(exe)
+        return None
+    for key, name in (("chrome", "google-chrome"), ("chrome", "google-chrome-stable"), ("brave", "brave-browser"),
+                      ("chromium", "chromium"), ("chromium", "chromium-browser"),
+                      ("edge", "microsoft-edge"), ("edge", "microsoft-edge-stable")):
+        found = shutil.which(name)
+        if found:
+            return key, found
+    return None
+
+
+def _win_work_area(x: int | None = None, y: int | None = None) -> tuple[int, int, int, int] | None:
+    """Work area (left, top, right, bottom) of the screen holding (x, y), or of the
+    main screen; None when that point is on no screen at all. Siphon runs without
+    DPI awareness, so these are the same scaled pixels the browser's flags take."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    user32 = ctypes.windll.user32
+    user32.MonitorFromPoint.restype = wintypes.HANDLE
+    user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
+    point = wintypes.POINT(0 if x is None else x, 0 if y is None else y)
+    # MONITOR_DEFAULTTONULL for a saved spot (a screen since unplugged), PRIMARY otherwise
+    mon = user32.MonitorFromPoint(point, 0 if x is not None else 1)
+    if not mon:
+        return None
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(MONITORINFO)
+    if not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+        return None
+    r = info.rcWork
+    return r.left, r.top, r.right, r.bottom
+
+
+def window_geometry(saved) -> tuple[int, int, int | None, int | None]:
+    """Size and place of Siphon's window: where it was last left, if that is still
+    on a screen, otherwise a reasonable size in the middle of the main screen."""
+    w, h = WINDOW_SIZE
+    x = y = None
+    if isinstance(saved, dict) and all(isinstance(saved.get(k), int) for k in "xywh"):
+        w, h, x, y = max(saved["w"], WINDOW_MIN[0]), max(saved["h"], WINDOW_MIN[1]), saved["x"], saved["y"]
+    if not IS_WIN:
+        return w, h, x, y
+    try:
+        if x is not None and _win_work_area(x + w // 2, y + 10):   # its title bar is reachable
+            return w, h, x, y
+        area = _win_work_area()
+    except Exception:
+        return w, h, x, y
+    if not area:
+        return w, h, None, None
+    left, top, right, bottom = area
+    w, h = min(w, right - left), min(h, bottom - top - 24)
+    return w, h, left + (right - left - w) // 2, top + max(0, (bottom - top - h) // 2)
+
+
 # ───────────────────────────── HTTP ─────────────────────────────
 
 class State:
@@ -1775,9 +1870,15 @@ class State:
         self.dests = Destinations(cfg)
         want = str(cfg.get("cookiesFrom") or "").lower()
         self.engine.cookies_from = want if want in COOKIE_BROWSERS else ""
+        self.open_in = cfg.get("openIn") if cfg.get("openIn") in OPEN_IN else "window"
+        self.window_bounds = cfg.get("window") if isinstance(cfg.get("window"), dict) else None
+        self.app_browser = find_app_browser()
         self.cfg_lock = threading.Lock()      # config writes arrive from several threads
         self.last_seen = time.time()
-        self.page_seen = 0.0                  # last poll from a Siphon tab
+        self.page_seen = 0.0                  # last poll from a Siphon page
+        self.page_loaded = 0.0                # last time a Siphon page loaded its state
+        self.window_closed = 0.0              # when Siphon's own window last closed
+        self.window_opened: dict | None = None  # the bounds it was last opened with
         self.server: ThreadingHTTPServer | None = None
 
     @property
@@ -1787,7 +1888,8 @@ class State:
     def save_config(self) -> None:
         with self.cfg_lock:
             write_json(CONFIG_FILE, {"destinations": self.dests.items, "active": self.dests.active,
-                                     "cookiesFrom": self.engine.cookies_from})
+                                     "cookiesFrom": self.engine.cookies_from, "openIn": self.open_in,
+                                     "window": self.window_bounds})
 
 
 STATE: State | None = None
@@ -1862,7 +1964,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ping":
             return self._json(200, {"app": APP, "version": VERSION})
         if path == "/api/state":
+            STATE.page_loaded = time.time()
+            STATE.window_closed = 0.0         # a page is open again
             return self._json(200, {"app": APP, "version": VERSION, "folder": STATE.folder,
+                                    "openIn": STATE.open_in, "windowAvailable": bool(STATE.app_browser),
                                     "destinations": STATE.dests.public(),
                                     "cookiesFrom": STATE.engine.cookies_from, "browsers": list(COOKIE_BROWSERS),
                                     "engine": STATE.engine.snapshot(), "jobs": STATE.jobs.list()})
@@ -2038,10 +2143,42 @@ class Handler(BaseHTTPRequestHandler):
                 want = str(body.get("cookiesFrom") or "").lower()
                 STATE.engine.cookies_from = want if want in COOKIE_BROWSERS else ""
                 changed = True
+            if body.get("openIn") in OPEN_IN:
+                STATE.open_in = body["openIn"]
+                changed = True
             if changed:
                 STATE.save_config()
             return self._json(200, {"cookiesFrom": STATE.engine.cookies_from,
-                                    "browsers": list(COOKIE_BROWSERS)})
+                                    "browsers": list(COOKIE_BROWSERS), "openIn": STATE.open_in,
+                                    "windowAvailable": bool(STATE.app_browser)})
+
+        if path == "/api/window":
+            # where Siphon's own window was left, so the next one opens there
+            try:
+                bounds = {k: int(body[k]) for k in ("x", "y", "w", "h")}
+            except (KeyError, TypeError, ValueError):
+                return self._json(400, {"error": "bad_bounds"})
+            if not (0 < bounds["w"] < 20000 and 0 < bounds["h"] < 20000
+                    and abs(bounds["x"]) < 40000 and abs(bounds["y"]) < 40000):
+                return self._json(400, {"error": "bad_bounds"})
+            # On a scaled screen the page measures its window a pixel off from the
+            # size it was opened at; kept as is, the window would grow every launch.
+            for k, v in (STATE.window_opened or {}).items():
+                if abs(bounds[k] - v) <= 2:
+                    bounds[k] = v
+            if bounds != STATE.window_bounds:
+                STATE.window_bounds = bounds
+                STATE.save_config()
+            return self._json(200, {"ok": True})
+
+        if path == "/api/window-closed":
+            STATE.window_closed = time.time()
+            return self._json(200, {"ok": True})
+
+        if path == "/api/open":
+            # a second launch while this one runs: show the page again
+            threading.Thread(target=open_page, daemon=True).start()
+            return self._json(200, {"ok": True})
 
         if path == "/api/destinations/select":
             if not STATE.dests.select(str(body.get("id") or "")):
@@ -2189,12 +2326,60 @@ def shutdown() -> None:
         STATE.server.shutdown()
 
 
+def open_window(url: str) -> bool:
+    """Open Siphon in a window of its own: a Chromium --app window, with its own
+    profile so it never mixes with the user's browsing and comes up at its size."""
+    assert STATE
+    if not STATE.app_browser:
+        return False
+    key, exe = STATE.app_browser
+    w, h, x, y = window_geometry(STATE.window_bounds)
+    # one profile per browser: a profile written by one is not for another to open
+    args = [exe, f"--app={url}", f"--user-data-dir={WINDOW_PROFILE / key}", "--no-first-run",
+            "--no-default-browser-check", f"--window-size={w},{h}"]
+    if key == "edge":
+        # without this a fresh Edge profile signs in with the Windows account and
+        # opens a "we're syncing your data" dialog over Siphon
+        args.append("--disable-features=msImplicitSignin")
+    if x is not None and y is not None:
+        args.append(f"--window-position={x},{y}")
+    # The process is not watched for the window's closing: a browser already
+    # running that profile takes the window over and exits, and Edge may hand
+    # itself to another process. The page says when it goes (/api/window-closed).
+    try:
+        subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=not IS_WIN)
+    except OSError as exc:
+        log.warning("could not open a window with %s: %s", exe, exc)
+        return False
+    STATE.window_opened = {"w": w, "h": h, **({"x": x, "y": y} if x is not None and y is not None else {})}
+    return True
+
+
+def open_page() -> None:
+    """Show Siphon: in its own window when it can and should, else in a browser tab."""
+    assert STATE
+    url = f"http://127.0.0.1:{STATE.port}/"
+    if STATE.open_in == "window":
+        asked = time.time()
+        if open_window(url):
+            # a browser that starts and then shows nothing (a broken install, a
+            # sandbox refusing the profile folder) must not leave Siphon invisible
+            while time.time() - asked < 20:
+                time.sleep(0.5)
+                if STATE.page_loaded > asked:
+                    return
+            log.warning("the window never loaded the page, opening a tab instead")
+    webbrowser.open(url)
+
+
 def watchdog() -> None:
     assert STATE
     while True:
         time.sleep(15)
         idle = time.time() - STATE.last_seen
-        if idle > IDLE_EXIT_SECONDS and not STATE.jobs.active_count() and not STATE.engine.lock.locked():
+        limit = WINDOW_EXIT_SECONDS if STATE.window_closed else IDLE_EXIT_SECONDS
+        if idle > limit and not STATE.jobs.active_count() and not STATE.engine.lock.locked():
             log.info("no open page for %ss, exiting", int(idle))
             shutdown()
             return
@@ -2218,6 +2403,18 @@ def find_running_instance() -> int | None:
     return None
 
 
+def ask_to_open(port: int) -> bool:
+    """Have the running Siphon show itself, the way its settings say (window or tab)."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/open", data=b"{}", method="POST",
+                                 headers={"X-Siphon": "1", "Content-Type": "application/json"})
+    try:
+        with opener.open(req, timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False          # an older Siphon, without /api/open
+
+
 def bind_server() -> ThreadingHTTPServer:
     last_err = None
     for port in range(DEFAULT_PORT, DEFAULT_PORT + 20):
@@ -2236,7 +2433,7 @@ def main() -> None:
     no_browser = "--no-browser" in sys.argv
     running = find_running_instance()
     if running:
-        if not no_browser:
+        if not no_browser and not ask_to_open(running):
             webbrowser.open(f"http://127.0.0.1:{running}/")
         return
     TMP.mkdir(parents=True, exist_ok=True)
@@ -2259,14 +2456,14 @@ def main() -> None:
     threading.Thread(target=warm_engine, daemon=True).start()
     threading.Thread(target=watchdog, daemon=True).start()
     if not no_browser:
-        def open_page():
-            # A tab left open when Siphon was quit keeps looking for it and
+        def first_page():
+            # A page left open when Siphon was quit keeps looking for it and
             # takes it back within a second. Opening another one on top would
-            # leave two Siphons side by side, so give that tab a moment first.
+            # leave two Siphons side by side, so give that page a moment first.
             time.sleep(1.5)
             if not STATE.page_seen:
-                webbrowser.open(f"http://127.0.0.1:{port}/")
-        threading.Thread(target=open_page, daemon=True).start()
+                open_page()
+        threading.Thread(target=first_page, daemon=True).start()
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

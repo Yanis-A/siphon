@@ -287,6 +287,10 @@ button:disabled{cursor:default}
           <button class="btn2" type="button" data-action="add-destination"><span data-t="addDestination"></span></button>
           <button class="btn2" type="button" data-action="open-folder"><span data-t="openFolder"></span></button>
         </div>
+        <div class="sep"></div>
+        <h3 data-t="openIn"></h3>
+        <div class="choices" id="openPick" role="radiogroup"></div>
+        <p class="note" id="openNote"></p>
       </div>
     </div>
   </header>
@@ -409,6 +413,9 @@ const T = {
     pasteHint: "One per line, in order. For when the artist lists the tracks but gives no times: select the passages by ear, and the names drop into place.",
     applyTitles: "Apply the names",
     destinations: "Destinations", destHint: "A folder and the format it is for. Picking one sets both.",
+    openIn: "Open Siphon in", openWindow: "Its own window", openTab: "A browser tab",
+    openHint: "Its own window is drawn by Chrome, Brave or Edge, apart from your browsing. The change applies the next time Siphon opens.",
+    openNoWindow: "No Chrome, Brave or Edge on this computer, so Siphon opens in your browser.",
     cookies: "Sign in through a browser", cookiesOff: "Off",
     cookiesHint: "Siphon downloads on its own and is signed in to nothing, which is why age-restricted, members-only and private links fail. Point it at a browser and it reads that browser's session from disk: nothing is exported, nothing leaves this machine.",
     cookiesOn: b => `Siphon now acts as you are signed in on ${b}. Your own account carries the activity, so leave this off when you do not need it.`,
@@ -503,6 +510,9 @@ const T = {
     pasteHint: "Un par ligne, dans l’ordre. Pour quand l’artiste liste les morceaux sans donner les horaires : tu sélectionnes les passages à l’oreille, et les noms viennent se mettre en face.",
     applyTitles: "Appliquer les noms",
     destinations: "Destinations", destHint: "Un dossier et le format qui va avec. En choisir un règle les deux.",
+    openIn: "Ouvrir Siphon dans", openWindow: "Sa propre fenêtre", openTab: "Un onglet du navigateur",
+    openHint: "Sa fenêtre est dessinée par Chrome, Brave ou Edge, à part de ta navigation. Le changement compte à la prochaine ouverture de Siphon.",
+    openNoWindow: "Ni Chrome, ni Brave, ni Edge sur cet ordinateur : Siphon s’ouvre dans ton navigateur.",
     cookies: "Se connecter via un navigateur", cookiesOff: "Désactivé",
     cookiesHint: "Siphon télécharge de son côté et n’est connecté à rien : c’est pour ça que les contenus avec limite d’âge, réservés aux membres ou privés échouent. Désigne un navigateur et il lira sa session sur le disque : rien n’est exporté, rien ne quitte cette machine.",
     cookiesOn: b => `Siphon agit maintenant comme ta session ${b}. C’est ton compte qui porte l’activité : laisse ça désactivé quand tu n’en as pas besoin.`,
@@ -1103,6 +1113,32 @@ $("#clearDone").addEventListener("click", async () => {
   catch (err) { if (!aborted(err)) showActionError(err); }
 });
 
+/* ───────── Siphon's own window ───────── */
+/* Opened by Siphon as an app window (Edge or Chrome --app), this page tells it
+   where the window sits, so the next one opens at the same place and size.
+   A browser has no "moved" event, hence the check on every poll. */
+const IN_WINDOW = matchMedia("(display-mode: standalone)").matches;
+let sentBounds = "", boundsTimer = null;
+function reportBounds() {
+  // minimized, the window reports a spot far off screen: never keep that
+  if (!IN_WINDOW || S.offline || document.visibilityState !== "visible") return;
+  const b = { x: screenX, y: screenY, w: outerWidth, h: outerHeight };
+  const key = `${b.x},${b.y},${b.w},${b.h}`;
+  if (key === sentBounds || b.w < 100 || b.h < 100) return;
+  sentBounds = key;
+  api("/api/window", b).catch(() => { sentBounds = ""; });
+}
+if (IN_WINDOW) {
+  addEventListener("resize", () => { clearTimeout(boundsTimer); boundsTimer = setTimeout(reportBounds, 600); });
+  // Closing the window should end Siphon soon, not 10 minutes later. Say so on
+  // the way out: a keepalive request outlives the page. A reload says it too,
+  // and the page that loads next takes it back.
+  addEventListener("pagehide", () => {
+    fetch("/api/window-closed", { method: "POST", keepalive: true, body: "{}",
+      headers: { "Content-Type": "application/json", "X-Siphon": "1" } }).catch(() => {});
+  });
+}
+
 /* ───────── polling ───────── */
 let pollTimer = null, pollCtl = null;
 /* Scheduling a poll also drops the one in flight. Its answer describes a state
@@ -1122,6 +1158,7 @@ async function poll() {
     const d = await api("/api/jobs", undefined, ctl.signal, TIMEOUT.poll);
     S.jobs = d.jobs; S.engine = d.engine || {}; S.misses = 0; fresh = true;
     if (S.offline) { S.offline = false; $("#closed").hidden = true; loadState(); }
+    reportBounds();
     if (S.jobs.some(j => j.status === "running" || j.status === "queued") || S.engine.status === "updating") next = 600;
   } catch (e) {
     if (aborted(e)) return;   // superseded: schedulePoll already armed the next one
@@ -1171,6 +1208,10 @@ function renderSettings() {
   const warn = $("#cookieWarn");
   warn.hidden = !S.cookiesFrom;
   warn.textContent = S.cookiesFrom ? t().cookiesOn(names[S.cookiesFrom] || S.cookiesFrom) : "";
+  const canWindow = S.windowAvailable !== false;
+  $("#openPick").innerHTML = [["window", t().openWindow], ["tab", t().openTab]]
+    .map(([v, label]) => `<button type="button" class="choice" role="radio" aria-checked="${(S.openIn || "window") === v && (canWindow || v === "tab")}" data-open="${v}"${!canWindow && v === "window" ? " disabled" : ""}>${esc(label)}</button>`).join("");
+  $("#openNote").textContent = canWindow ? t().openHint : t().openNoWindow;
   const many = S.dests.items.length > 1;
   $("#destList").innerHTML = S.dests.items.map(d => `
     <div class="destrow${d.id === S.dests.active ? " on" : ""}">
@@ -1260,7 +1301,22 @@ $("#settings").addEventListener("click", e => {
   if (pick) { selectDest(pick.dataset.destPick); return; }
   const cookie = e.target.closest("[data-cookie]");
   if (cookie) setCookieBrowser(cookie.dataset.cookie);
+  const open = e.target.closest("[data-open]");
+  if (open && !open.disabled) setOpenIn(open.dataset.open);
 });
+async function setOpenIn(which) {
+  const before = S.openIn || "window";
+  if (which === before) return;
+  S.openIn = which; renderSettings();
+  try {
+    const d = await api("/api/settings", { openIn: which });
+    S.openIn = d.openIn; S.windowAvailable = d.windowAvailable;
+    renderSettings(); clearActionError();
+  } catch (e) {
+    if (aborted(e)) return;
+    S.openIn = before; renderSettings(); showActionError(e);
+  }
+}
 async function setCookieBrowser(which) {
   const before = S.cookiesFrom || "";
   if (which === before) return;
@@ -1277,6 +1333,7 @@ async function setCookieBrowser(which) {
 $("#quitBtn").addEventListener("click", async () => {
   if (S.jobs.some(j => j.status === "running" || j.status === "queued") && !confirm(t().quitConfirm)) return;
   try { await api("/api/quit", {}); } catch {}
+  if (IN_WINDOW) { window.close(); return; }      // Siphon's own window goes with it
   clearTimeout(pollTimer); S.offline = true; $("#closed").hidden = false;
   setTimeout(() => schedulePoll(800), 1500);
 });
@@ -1320,7 +1377,7 @@ const HELP = {
   fr: [
     { h: "Ce que fait Siphon",
       p: ["Tu colles un lien, tu choisis un format, tu récupères le fichier. *Tout se passe sur ta machine* : rien n’est envoyé sur un serveur, il n’y a pas de limite de taille et pas de publicité.",
-          "Siphon n’est pas un site : c’est un petit programme qui ouvre son interface dans ton navigateur, à l’adresse 127.0.0.1, c’est-à-dire ton propre ordinateur. Personne d’autre n’y a accès."] },
+          "Siphon n’est pas un site : c’est un petit programme qui affiche son interface dans une fenêtre ou un onglet, à l’adresse 127.0.0.1, c’est-à-dire ton propre ordinateur. Personne d’autre n’y a accès."] },
 
     { h: "Quels sites fonctionnent",
       p: ["Plus de *1700 sites* : YouTube, SoundCloud, Vimeo, Bandcamp, Dailymotion, Twitch, Mixcloud, Reddit, TikTok, X, Facebook, Bluesky…",
@@ -1388,7 +1445,7 @@ const HELP = {
   en: [
     { h: "What Siphon does",
       p: ["Paste a link, pick a format, get the file. *Everything happens on your machine*: nothing is uploaded, there is no size limit and there are no ads.",
-          "Siphon is not a website: it is a small program that opens its interface in your browser at 127.0.0.1, your own computer. Nobody else can reach it."] },
+          "Siphon is not a website: it is a small program that shows its interface in a window or a browser tab, at 127.0.0.1, your own computer. Nobody else can reach it."] },
 
     { h: "Which sites work",
       p: ["Over *1700 sites*: YouTube, SoundCloud, Vimeo, Bandcamp, Dailymotion, Twitch, Mixcloud, Reddit, TikTok, X, Facebook, Bluesky and more.",
@@ -2046,6 +2103,7 @@ async function loadState() {
     S.folder = d.folder; S.jobs = d.jobs; S.engine = d.engine || {};
     if (d.destinations) S.dests = d.destinations;
     S.cookiesFrom = d.cookiesFrom || ""; S.browsers = d.browsers || [];
+    S.openIn = d.openIn || "window"; S.windowAvailable = d.windowAvailable;
     renderJobs(); renderEngine(); if (S.info) renderOptions();
   } catch (e) {
     // not fatal: poll() is what reports a dead server, but a silent failure here

@@ -15,7 +15,7 @@ A private, local alternative to NoTube-style converters. Paste a link from YouTu
 
 ## Run it
 
-Download the archive for your system from the [latest release](https://github.com/Yanis-A/siphon/releases/latest), unpack it anywhere, and launch Siphon from the folder. It carries its own Python, so there is nothing to install first. The first launch fetches the download engine (yt-dlp, Deno, FFmpeg: about 80 MB, once). After that, Siphon opens in your browser in a second.
+Download the archive for your system from the [latest release](https://github.com/Yanis-A/siphon/releases/latest), unpack it anywhere, and launch Siphon from the folder. It carries its own Python, so there is nothing to install first. The first launch fetches the download engine (yt-dlp, Deno, FFmpeg: about 80 MB, once). After that, Siphon opens in a second, in a window of its own.
 
 | System | Archive |
 |---|---|
@@ -36,7 +36,9 @@ Siphon is not signed with a paid certificate, so Windows and macOS each warn onc
 
 Files go to `Downloads/Siphon` by default. Add more destinations from the settings (slider icon): each one is a folder plus the format it exists for, and they show up as a row of buttons under the download button.
 
-Siphon quits on its own 10 minutes after you close its tab (never while something is downloading), or right away with the power button.
+The window is drawn by Chrome, Brave or Edge, the first one installed (every Windows has Edge, kept last because it signs a fresh profile in to your Microsoft account by itself; Siphon turns that off). It runs in a profile of its own under `data/window`, so it never mixes with your browsing, and it reopens where and at the size you left it. On a machine with none of them, or if you pick *A browser tab* in settings, Siphon opens in your usual browser instead.
+
+Siphon quits on its own about a minute and a half after you close its window, 10 minutes after you close its browser tab (never while something is downloading), or right away with the power button.
 
 ## Engine
 
@@ -63,7 +65,7 @@ runtime/                      Python, in the downloaded archives only
 siphon/app.py                 local server (127.0.0.1 only) and download queue
 siphon/setup_env.py           first-run engine install / repair
 siphon/web/index.html         interface, including the waveform editor
-data/                         settings, logs, cache, temp files (created at runtime)
+data/                         settings, logs, cache, temp files, the window's profile (created at runtime)
 .venv/                        private Python environment (created at runtime)
 tools/build_release.py        builds the archives (repository only)
 ```
