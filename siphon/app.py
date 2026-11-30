@@ -58,6 +58,7 @@ OPEN_IN = ("window", "tab")
 ENGINE_UPDATE_EVERY = 20 * 3600      # yt-dlp: check roughly daily
 DENO_UPDATE_EVERY = 7 * 24 * 3600    # deno: weekly is plenty
 INFO_TIMEOUT = 150
+SEARCH_RESULTS = 8                   # songs shown for a search by words
 
 IS_WIN = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
@@ -594,6 +595,9 @@ def normalize_info(d: dict, url: str) -> dict:
     kind = d.get("_type") or "video"
     title = d.get("title") or d.get("fulltitle") or url
     uploader = d.get("uploader") or d.get("channel") or d.get("artist") or d.get("creator") or ""
+    if uploader.endswith(" - Topic") and d.get("artist"):
+        # YouTube's auto-made "Release - Topic" channels name no one: the song's artist does
+        uploader = d["artist"]
     site = d.get("extractor_key") or d.get("ie_key") or ""
     if site in {"Generic", "HTML5MediaEmbed"}:
         site = urlparse(url).hostname or ""
@@ -855,8 +859,12 @@ def ytmusic_songs(query: str) -> list[dict]:
         if parts and parts[0] in ("Song", "Video"):
             parts = parts[1:]
         clock = parts[-1] if parts and re.fullmatch(r"\d+(?::\d\d){1,2}", parts[-1]) else ""
+        thumbs = (((item.get("thumbnail") or {}).get("musicThumbnailRenderer") or {})
+                  .get("thumbnail") or {}).get("thumbnails") or []
+        cover = str((thumbs[-1] if thumbs and isinstance(thumbs[-1], dict) else {}).get("url") or "")
         out.append({"id": vid, "title": cols[0], "artist": parts[0] if parts else "",
-                    "album": parts[1] if len(parts) > 2 else "", "duration": parse_clock(clock) if clock else 0})
+                    "album": parts[1] if len(parts) > 2 else "", "duration": parse_clock(clock) if clock else 0,
+                    "thumbnail": cover if cover.startswith("https://") else ""})
     return out
 
 
@@ -2073,6 +2081,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"info": fetch_info(STATE.engine, url, bool(body.get("private")))})
             except InfoError as e:
                 return self._json(422, {"error": e.code, "detail": e.detail})
+
+        if path == "/api/search":
+            # Words instead of a link: the songs shelf of YouTube Music, the
+            # label-delivered studio versions, as for Spotify tracks. No account.
+            query = " ".join(str(body.get("q") or "").split())[:200]
+            if len(query) < 2:
+                return self._json(400, {"error": "bad_query"})
+            try:
+                songs = ytmusic_songs(query)
+            except Exception as exc:
+                # the query itself stays out of the log, as a private lookup would
+                log.warning("YouTube Music search failed (%s), trying yt-dlp", exc)
+                try:
+                    songs = ytmusic_songs_slow(STATE.engine, query)
+                except Exception as exc2:
+                    return self._json(502, {"error": "search", "detail": str(exc2)[:200]})
+            results = [{**s, "url": f"https://music.youtube.com/watch?v={s['id']}"}
+                       for s in songs if re.fullmatch(r"[\w-]{11}", s.get("id") or "")][:SEARCH_RESULTS]
+            return self._json(200, {"results": results})
 
         if path == "/api/tracklist":
             url = str(body.get("url") or "").strip()

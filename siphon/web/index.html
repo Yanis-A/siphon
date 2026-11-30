@@ -234,6 +234,22 @@ button:disabled{cursor:default}
 .closed-box .closed-wait{margin:0;display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--faint)}
 
 .spin{animation:spin .9s linear infinite}
+
+/* search results: words instead of a link */
+.results{margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:6px}
+.results-head{margin:0;padding:8px 10px 6px;font-size:13px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hits{list-style:none;margin:0;padding:0}
+.hit{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;text-align:left;padding:8px 10px;border-radius:var(--r-md)}
+.hit:hover{background:var(--raised)}
+.hit .cover{width:48px;height:48px;border-radius:var(--r-sm);overflow:hidden;background:var(--raised);display:grid;place-items:center;color:var(--faint)}
+.hit .cover img{width:100%;height:100%;object-fit:cover;display:block}
+.hit .ht{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hit .hs{display:block;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hit .hd{font-size:13px;color:var(--faint);font-variant-numeric:tabular-nums}
+.results .none{margin:0;padding:10px 10px 12px;color:var(--muted);font-size:14px}
+.results .back{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border-radius:var(--r-md);color:var(--muted);font-size:14px;text-align:left;min-width:0}
+.results .back span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.results .back:hover{background:var(--raised);color:var(--text)}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 @media (max-width:600px){
@@ -299,13 +315,15 @@ button:disabled{cursor:default}
     <form class="deck" id="deck" autocomplete="off">
       <div class="field">
         <span class="lead" data-icon="link"></span>
-        <input id="url" type="text" inputmode="url" spellcheck="false" data-ph="placeholder" data-al="linkLabel">
+        <input id="url" type="text" enterkeyhint="search" spellcheck="false" data-ph="placeholder" data-al="linkLabel">
         <button class="ghost" id="clearBtn" type="button" hidden data-title="clear"><span data-icon="x"></span></button>
         <button class="ghost" id="pasteBtn" type="button"><span data-icon="clipboard-paste"></span><span class="lbl" data-t="paste"></span></button>
         <button class="go-btn" id="goBtn" type="submit" data-title="lookUp"><span data-icon="arrow-right"></span></button>
       </div>
       <div class="msg" id="fetchMsg" role="status" aria-live="polite" hidden></div>
     </form>
+
+    <section class="results" id="results" aria-live="polite" hidden></section>
 
     <section class="card" id="card" hidden>
       <div class="preview" id="preview"></div>
@@ -380,10 +398,10 @@ const icon = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" fill="n
 /* ───────── strings ───────── */
 const T = {
   en: {
-    placeholder: "Paste a link from YouTube, Spotify, SoundCloud…",
+    placeholder: "Paste a link, or search for a song…",
     paste: "Paste", clear: "Clear", lookUp: "Look up link", settings: "Settings", quit: "Quit Siphon",
     help: "Help", helpTitle: "How Siphon works",
-    langGroup: "Language", linkLabel: "Link", modeLabel: "What to download",
+    langGroup: "Language", linkLabel: "Link or search", modeLabel: "What to download",
     formatLabel: "Format", bitrateLabel: "Bitrate", qualityLabel: "Quality",
     wavNoCover: "WAV cannot carry cover art. FLAC is lossless too, keeps the cover, and is smaller.",
     destination: "Destination", addDestination: "Add a folder", removeDest: "Remove",
@@ -420,6 +438,9 @@ const T = {
     cookiesHint: "Siphon downloads on its own and is signed in to nothing, which is why age-restricted, members-only and private links fail. Point it at a browser and it reads that browser's session from disk: nothing is exported, nothing leaves this machine.",
     cookiesOn: b => `Siphon now acts as you are signed in on ${b}. Your own account carries the activity, so leave this off when you do not need it.`,
     reading: "Reading link…",
+    searchingSongs: "Searching YouTube Music…", resultsFor: q => `Songs on YouTube Music for “${q}”`,
+    noResults: q => `Nothing on YouTube Music for “${q}”. Try other words, or paste a link.`,
+    backToResults: q => `Back to the results for “${q}”`,
     audio: "Audio", video: "Video", best: "Best", kbps: "kbps",
     noVideo: "This link has no video",
     download: "Download", added: "Added to downloads",
@@ -444,7 +465,9 @@ const T = {
       finishing: "Saving", processing: "Processing", done: "Saved", canceled: "Canceled"
     },
     err: {
-      invalid_url: "That isn't a link. Paste a full address, like https://youtube.com/watch?v=…",
+      invalid_url: "That isn't a link. Paste a full address, like https://youtube.com/watch?v=…, or type a song and artist.",
+      search: "The search did not go through. Check your connection and try again.",
+      bad_query: "Type at least two letters to search.",
       unsupported: "This site or link isn't supported.",
       bot: "YouTube wants to check you're not a bot. Try again in a few minutes.",
       age: "This video is age-restricted and needs a signed-in account.",
@@ -477,10 +500,10 @@ const T = {
     }
   },
   fr: {
-    placeholder: "Colle un lien YouTube, Spotify, SoundCloud…",
+    placeholder: "Colle un lien, ou cherche un morceau…",
     paste: "Coller", clear: "Effacer", lookUp: "Analyser le lien", settings: "Réglages", quit: "Quitter Siphon",
     help: "Aide", helpTitle: "Comment ça marche",
-    langGroup: "Langue", linkLabel: "Lien", modeLabel: "Que télécharger",
+    langGroup: "Langue", linkLabel: "Lien ou recherche", modeLabel: "Que télécharger",
     formatLabel: "Format", bitrateLabel: "Débit", qualityLabel: "Qualité",
     wavNoCover: "Le WAV ne peut pas porter de pochette. Le FLAC est aussi sans perte, la garde, et pèse moins lourd.",
     destination: "Destination", addDestination: "Ajouter un dossier", removeDest: "Retirer",
@@ -517,6 +540,9 @@ const T = {
     cookiesHint: "Siphon télécharge de son côté et n’est connecté à rien : c’est pour ça que les contenus avec limite d’âge, réservés aux membres ou privés échouent. Désigne un navigateur et il lira sa session sur le disque : rien n’est exporté, rien ne quitte cette machine.",
     cookiesOn: b => `Siphon agit maintenant comme ta session ${b}. C’est ton compte qui porte l’activité : laisse ça désactivé quand tu n’en as pas besoin.`,
     reading: "Lecture du lien…",
+    searchingSongs: "Recherche sur YouTube Music…", resultsFor: q => `Titres YouTube Music pour « ${q} »`,
+    noResults: q => `Rien sur YouTube Music pour « ${q} ». Essaie d’autres mots, ou colle un lien.`,
+    backToResults: q => `Revenir aux résultats pour « ${q} »`,
     audio: "Audio", video: "Vidéo", best: "Max", kbps: "kbps",
     noVideo: "Ce lien ne contient pas de vidéo",
     download: "Télécharger", added: "Ajouté aux téléchargements",
@@ -541,7 +567,9 @@ const T = {
       finishing: "Enregistrement", processing: "Traitement", done: "Enregistré", canceled: "Annulé"
     },
     err: {
-      invalid_url: "Ce n’est pas un lien. Colle une adresse complète, comme https://youtube.com/watch?v=…",
+      invalid_url: "Ce n’est pas un lien. Colle une adresse complète, comme https://youtube.com/watch?v=…, ou tape un titre et un artiste.",
+      search: "La recherche n’a pas abouti. Vérifie ta connexion et réessaie.",
+      bad_query: "Tape au moins deux lettres pour chercher.",
       unsupported: "Ce site ou ce lien n’est pas pris en charge.",
       bot: "YouTube veut vérifier que tu n’es pas un robot. Réessaie dans quelques minutes.",
       age: "Cette vidéo est soumise à une limite d’âge et demande un compte connecté.",
@@ -586,7 +614,7 @@ const MP3_RATES = [320, 256, 192, 128];
    must not forget what was set on the other side; that is all this remembers. */
 const memo = Object.assign({ audio: { format: "mp3", quality: 320 }, video: { format: "mp4", quality: "best" } }, store.get("memo", {}));
 const S = { url: "", info: null, fetching: false, fetchErr: null, actionErr: null, jobs: [], engine: {},
-            folder: "", dests: { items: [], active: "" }, split: false, searching: false,
+            folder: "", dests: { items: [], active: "" }, split: false, searching: false, search: null,
             sourceKey: "", flashMarks: false, offline: false, misses: 0, addedAt: 0,
             // Options d'un telechargement. Jamais memorisees : un mode prive qui
             // survivrait a la fermeture laisserait lui-meme une trace.
@@ -600,7 +628,7 @@ const $ = s => document.querySelector(s);
    but never answers leaves the UI waiting forever: no error, no way back.
    `info` tracks the server's own 150s lookup timeout; the folder picker gets
    none, since it waits on a human. */
-const TIMEOUT = { default: 20000, info: 180000, poll: 10000, comments: 450000, peaks: 600000, none: 0 };
+const TIMEOUT = { default: 20000, info: 180000, search: 180000, poll: 10000, comments: 450000, peaks: 600000, none: 0 };
 
 /* A signal that also fires on timeout, without relying on AbortSignal.any. */
 function linkSignal(signal, ms) {
@@ -679,16 +707,23 @@ function applyLang() {
   document.querySelectorAll("[data-al]").forEach(el => { const v = t()[el.dataset.al]; if (typeof v === "string") el.setAttribute("aria-label", v); });
   document.querySelectorAll("[data-ph]").forEach(el => { const v = t()[el.dataset.ph]; if (typeof v === "string") el.placeholder = v; });
   document.querySelectorAll("[data-lang]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
-  renderFetchMsg(); renderCard(); renderJobs(true); renderSettings();
+  renderFetchMsg(); renderResults(); renderCard(); renderJobs(true); renderSettings();
   if (guideOpen()) renderGuide();
 }
 document.querySelectorAll("[data-icon]").forEach(el => el.innerHTML = icon(el.dataset.icon, el.classList.contains("spin-wrap") ? "sm spin" : ""));
 
 /* ───────── lookup ───────── */
 const urlInput = $("#url");
-async function lookup(raw) {
-  const url = normalizeUrl(raw ?? urlInput.value);
-  if (!url) { S.fetchErr = { code: "invalid_url" }; S.info = null; S.fetching = false; renderFetchMsg(); renderCard(); return; }
+/* `fromSearch` keeps the result list behind the picked song, so it can be
+   brought back; any other lookup drops it. */
+async function lookup(raw, fromSearch = false) {
+  const text = String(raw ?? urlInput.value).trim();
+  const url = normalizeUrl(text);
+  if (!url) {
+    if (text.length >= 2) return search(text);        // words, not a link
+    S.fetchErr = { code: "invalid_url" }; S.info = null; S.fetching = false; renderFetchMsg(); renderCard(); return;
+  }
+  if (!fromSearch && S.search) { searchCtl?.abort(); S.search = null; renderResults(); }
   if (url === S.url && (S.fetching || S.info)) return;
   urlInput.value = url; syncClear();
   lookupCtl?.abort(); lookupCtl = new AbortController();
@@ -708,8 +743,73 @@ async function lookup(raw) {
   S.fetching = false;
   renderFetchMsg(); renderCard();
 }
+/* ───────── search by words ───────── */
+let searchCtl = null;
+async function search(q) {
+  q = q.replace(/\s+/g, " ").trim();
+  if (S.search && S.search.q === q && !S.search.picked && (S.search.loading || S.search.results)) return;
+  lookupCtl?.abort(); searchCtl?.abort(); searchCtl = new AbortController();
+  clearActionError();
+  Object.assign(S, { url: "", info: null, fetchErr: null, fetching: false, search: { q, loading: true, results: null, picked: false } });
+  renderFetchMsg(); renderCard(); renderResults();
+  const ctl = searchCtl;
+  try {
+    const d = await api("/api/search", { q }, ctl.signal, TIMEOUT.search);
+    if (S.search?.q !== q) return;
+    S.search.results = d.results || [];
+    S.search.loading = false;
+  } catch (e) {
+    if (aborted(e) || S.search?.q !== q) return;
+    S.search = null;
+    S.fetchErr = { code: errCode(e), detail: e.detail || "" };
+  }
+  renderFetchMsg(); renderResults();
+}
+function renderResults() {
+  const box = $("#results"), sr = S.search;
+  if (!sr) { box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
+  if (sr.picked) {
+    box.innerHTML = `<button type="button" class="back" data-action="back-to-results">${icon("arrow-left", "sm")}<span>${esc(t().backToResults(sr.q))}</span></button>`;
+    return;
+  }
+  if (sr.loading) {
+    const row = `<li class="hit" aria-hidden="true"><div class="cover skel"></div><div><div class="skel" style="height:15px;width:60%"></div><div class="skel" style="height:12px;width:35%;margin-top:7px"></div></div><span></span></li>`;
+    box.innerHTML = `<p class="results-head">${esc(t().searchingSongs)}</p><ul class="hits">${row.repeat(3)}</ul>`;
+    return;
+  }
+  if (!sr.results.length) { box.innerHTML = `<p class="none">${esc(t().noResults(sr.q))}</p>`; return; }
+  box.innerHTML = `<p class="results-head" title="${esc(t().resultsFor(sr.q))}">${esc(t().resultsFor(sr.q))}</p><ul class="hits">${sr.results.map((r, n) => {
+    const cover = safeImg(r.thumbnail);
+    const sub = [r.artist, r.album].filter(Boolean).join(" · ");
+    return `<li><button type="button" class="hit" data-hit="${n}">
+      <span class="cover">${cover ? `<img src="${esc(cover)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : icon("music")}</span>
+      <span><span class="ht" title="${esc(r.title)}">${esc(r.title)}</span>${sub ? `<span class="hs" title="${esc(sub)}">${esc(sub)}</span>` : ""}</span>
+      <span class="hd">${fmtDur(r.duration)}</span></button></li>`;
+  }).join("")}</ul>`;
+  box.querySelectorAll(".cover img").forEach(img => img.onerror = () => { img.parentElement.innerHTML = icon("music"); });
+}
+$("#results").addEventListener("click", e => {
+  const sr = S.search;
+  if (!sr) return;
+  const hit = e.target.closest("[data-hit]");
+  if (hit) {
+    const r = sr.results?.[+hit.dataset.hit];
+    if (!r) return;
+    sr.picked = true; renderResults();
+    lookup(r.url, true);
+    return;
+  }
+  if (e.target.closest('[data-action="back-to-results"]')) {
+    lookupCtl?.abort(); clearActionError();
+    Object.assign(S, { url: "", info: null, fetchErr: null, fetching: false });
+    sr.picked = false; urlInput.value = sr.q; syncClear();
+    renderFetchMsg(); renderCard(); renderResults();
+  }
+});
+
 function goHome() {
-  lookupCtl?.abort();
+  lookupCtl?.abort(); searchCtl?.abort(); S.search = null; renderResults();
   clearActionError();
   if (guideOpen()) closeGuide();
   Object.assign(S, { url: "", info: null, fetchErr: null, fetching: false });
@@ -1393,6 +1493,10 @@ const HELP = {
       p: ["Colle le lien d’une playlist, publique ou non répertoriée : chaque élément est téléchargé dans un dossier à son nom, numéroté dans l’ordre. Un élément supprimé ou privé est sauté sans bloquer le reste.",
           "Les fichiers arrivent au fur et à mesure. Coche *Archiver en zip* pour obtenir un seul fichier à la place, pratique pour envoyer la playlist à quelqu’un."] },
 
+    { h: "Chercher sans lien",
+      p: ["Pas besoin de lien : tape un titre et un artiste, par exemple *Justice Hurricane*, puis Entrée. Siphon cherche sur *YouTube Music*, parmi les titres envoyés par les labels, et te montre les morceaux trouvés avec leur pochette, leur album et leur durée.",
+          "Choisis le bon : la suite est la même qu’avec un lien. Le bouton au-dessus de l’aperçu te ramène à la liste si ce n’était pas celui-là. Il n’y a besoin d’aucun compte."] },
+
     { h: "Depuis Spotify",
       p: ["Le son de Spotify est protégé et Siphon n’y touche pas. Il lit seulement la liste des morceaux, puis va chercher chacun sur *YouTube Music*, dans les titres envoyés par les labels : la version studio, celle que tu entends sur Spotify.",
           "C’est la durée qui fait la différence. Sur YouTube, le premier résultat est souvent le clip, avec son intro, ses coupes et ses effets : le clip de *Loser* de Tame Impala dure 45 secondes de plus que le morceau. Siphon ne garde qu’un titre de même durée à deux secondes près, du même artiste, sans « live », « remix », « demo » ou « sped up » que Spotify n’aurait pas.",
@@ -1460,6 +1564,10 @@ const HELP = {
     { h: "Playlists",
       p: ["Paste a playlist link, public or unlisted: each item is downloaded into a folder named after it, numbered in order. A deleted or private item is skipped without holding up the rest.",
           "Files arrive as they finish. Tick *Zip archive* to get a single file instead, handy for sending the playlist to someone."] },
+
+    { h: "Searching without a link",
+      p: ["No link needed: type a song and an artist, say *Justice Hurricane*, and press Enter. Siphon searches *YouTube Music*, among the songs labels deliver themselves, and shows what it found with the cover, the album and the length.",
+          "Pick the right one and carry on as with a link. The button above the preview takes you back to the list if it was not that one. No account needed."] },
 
     { h: "From Spotify",
       p: ["Spotify’s audio is protected and Siphon leaves it alone. It only reads the track list, then looks each track up on *YouTube Music*, among the songs labels deliver themselves: the studio version, the one you hear on Spotify.",
