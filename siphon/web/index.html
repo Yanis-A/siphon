@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- the colour Chrome and Edge paint Siphon's window title bar in: the page's own -->
+<meta name="theme-color" content="#181B22">
 <title>Siphon</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23F4B740'/%3E%3Cg fill='none' stroke='%2318191F' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 6.5v13'/%3E%3Cpath d='m10.5 14.5 5.5 5.5 5.5-5.5'/%3E%3Cpath d='M9.5 25.5h13'/%3E%3C/g%3E%3C/svg%3E">
 <style>
@@ -38,6 +40,15 @@ button:disabled{cursor:default}
 .i.sm{width:16px;height:16px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 [hidden]{display:none !important}
+/* Chrome and Edge draw thick, light, arrowed scrollbars. These make a thin one
+   that thickens under the pointer, like Windows 11's own and Firefox's. Firefox
+   ignores these rules and keeps its bars, which already behave that way. */
+::-webkit-scrollbar{width:12px;height:12px;background:transparent}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-button{display:none}
+::-webkit-scrollbar-thumb{background:#4A5163;background-clip:padding-box;border:4px solid transparent;border-radius:999px;min-height:40px}
+::-webkit-scrollbar-thumb:hover{background-color:#5C6478;border-width:2px}
+::-webkit-scrollbar-thumb:active{background-color:#6E778C;border-width:2px}
 
 .wrap{max-width:760px;margin:0 auto;padding:28px 24px 72px}
 
@@ -151,6 +162,28 @@ button:disabled{cursor:default}
 .meter.work>i{width:100%;background:linear-gradient(90deg,var(--amber) 0 35%,var(--amber-hi) 50%,var(--amber) 65% 100%);background-size:300% 100%;animation:sweep 1.6s linear infinite}
 .meter.wait>i{width:0}
 @keyframes sweep{from{background-position:100% 0}to{background-position:-200% 0}}
+
+/* the dock: the download under way, while the list is out of sight */
+.dock{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);width:min(712px,calc(100vw - 32px));z-index:10;
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px 10px 10px;
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 12px 32px rgba(0,0,0,.45);
+  color:var(--text);text-align:left;font:inherit}
+.dock:hover{border-color:#4A5163}
+.dock:hover .dgo{color:var(--text)}
+.dock .dthumb{width:56px;aspect-ratio:16/9;border-radius:var(--r-sm);overflow:hidden;background:var(--raised);display:grid;place-items:center;color:var(--faint)}
+.dock .dthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.dock .dthumb .i{width:16px;height:16px}
+.dock .dbody{min-width:0;display:grid;gap:5px}
+.dock .dtop{display:flex;align-items:center;gap:8px;min-width:0}
+.dock .dtitle{flex:1 1 auto;min-width:0;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dock .dline{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+.dock .dline .i{width:14px;height:14px;flex:none}
+.dock.done .dline{color:var(--text)}
+.dock.done .dline .i{color:var(--amber)}
+.dock.error .dline{color:var(--err)}
+.dock .dline span{overflow:hidden;text-overflow:ellipsis}
+.dock .meter{display:block}
+.dock .dgo{color:var(--faint);display:grid;place-items:center;width:28px}
 
 /* guide — de la documentation, pas des cartes : un filet entre les sections
    suffit, une bordure autour de chaque paragraphe fait une pile de boites. */
@@ -381,6 +414,8 @@ button:disabled{cursor:default}
   </main>
 </div>
 
+<button class="dock" id="dock" type="button" hidden></button>
+
 <div class="closed" id="closed" hidden>
   <div class="closed-box">
     <span class="mark" data-icon="arrow-down-to-line"></span>
@@ -445,7 +480,7 @@ const T = {
     noVideo: "This link has no video",
     download: "Download", added: "Added to downloads",
     savingTo: "Saving to", change: "Change", openFolder: "Open folder", folder: "Download folder",
-    downloads: "Downloads", clearFinished: "Clear finished",
+    downloads: "Downloads", clearFinished: "Clear finished", showDownloads: "Show downloads", notifyFailed: "Download failed",
     playlist: "Playlist", album: "Album", videosN: n => `${n} ${n === 1 ? "video" : "videos"}`,
     cancel: "Cancel", reveal: "Show in folder", saveCopy: "Save a copy", retry: "Retry",
     itemOf: (i, n) => `${i} of ${n}`, left: t => `${t} left`,
@@ -547,7 +582,7 @@ const T = {
     noVideo: "Ce lien ne contient pas de vidéo",
     download: "Télécharger", added: "Ajouté aux téléchargements",
     savingTo: "Enregistrement dans", change: "Changer", openFolder: "Ouvrir le dossier", folder: "Dossier de téléchargement",
-    downloads: "Téléchargements", clearFinished: "Effacer les terminés",
+    downloads: "Téléchargements", clearFinished: "Effacer les terminés", showDownloads: "Voir les téléchargements", notifyFailed: "Échec du téléchargement",
     playlist: "Playlist", album: "Album", videosN: n => `${n} ${n === 1 ? "vidéo" : "vidéos"}`,
     cancel: "Annuler", reveal: "Afficher dans le dossier", saveCopy: "Enregistrer une copie", retry: "Réessayer",
     itemOf: (i, n) => `${i} sur ${n}`, left: t => `encore ${t}`,
@@ -1074,6 +1109,7 @@ async function startDownload() {
   const i = S.info; if (!i) return;
   const btn = $("#dlBtn"); if (btn.disabled) return;
   btn.disabled = true;
+  askToNotify();
   const p = effectivePreset(), mode = p.mode;
   const body = {
     url: i.url || S.url, mode, title: i.spotify?.name || i.title, thumbnail: i.thumbnail,
@@ -1189,6 +1225,109 @@ function renderJobs(force) {
     if (want !== el) list.insertBefore(el, want);
     prev = el;
   }
+  noteFinished();
+  renderDock(force);
+}
+
+/* ───────── the dock, and notifications ───────── */
+/* Started from the top of a tall window, a download runs below the fold. The
+   dock shows it at the bottom of the window until the list itself comes into
+   view, then for a few seconds once it is over, so the end is seen too. */
+const DOCK_LINGER = 6000;
+const finishedAt = new Map();     // job id -> when this page saw it end
+let lastStatus = null;            // job id -> status at the previous render
+function noteFinished() {
+  const now = Date.now();
+  if (lastStatus) for (const j of S.jobs) {
+    const was = lastStatus.get(j.id);
+    if ((was === "running" || was === "queued") && (j.status === "done" || j.status === "error")) {
+      finishedAt.set(j.id, now);
+      setTimeout(() => renderDock(), DOCK_LINGER + 50);
+      notifyFinished(j);
+    }
+  }
+  lastStatus = new Map(S.jobs.map(j => [j.id, j.status]));
+}
+function dockPick() {
+  const active = S.jobs.filter(j => j.status === "running" || j.status === "queued");
+  const lead = active.find(j => j.status === "running") || active[0];
+  if (lead) return { j: lead, more: active.length - 1 };
+  const now = Date.now(), recent = S.jobs.find(j => now - (finishedAt.get(j.id) || 0) < DOCK_LINGER);
+  return recent ? { j: recent, more: 0 } : null;
+}
+function listInView() {
+  const first = $("#list").firstElementChild;
+  if (!first) return false;
+  const r = first.getBoundingClientRect();
+  return r.bottom > 0 && r.top < innerHeight - 24;
+}
+function renderDock(force) {
+  const dock = $("#dock"), pick = $("#dls").hidden ? null : dockPick();
+  if (!pick || listInView()) { dock.hidden = true; return; }
+  const { j, more } = pick;
+  if (force || dock.dataset.id !== j.id || dock._lang !== lang) {
+    dock.dataset.id = j.id; dock._lang = lang; dock._key = "";
+    const thumb = j.private ? "" : safeImg(j.thumbnail);
+    const title = j.private ? t().privateTitle : j.title;
+    const ph = j.private ? "eye-off" : (j.mode === "audio" ? "music" : "clapperboard");
+    dock.title = t().showDownloads; dock.setAttribute("aria-label", `${t().showDownloads}: ${title}`);
+    dock.innerHTML = `<span class="dthumb">${thumb ? `<img src="${esc(thumb)}" alt="" referrerpolicy="no-referrer">` : icon(ph)}</span>
+      <span class="dbody"><span class="dtop"><span class="dtitle">${esc(title)}</span><span class="badge">${esc(badgeText(j))}</span><span class="badge dmore" hidden></span></span>
+      <span class="dline"></span><span class="meter"><i></i></span></span>
+      <span class="dgo">${icon("arrow-down-to-line")}</span>`;
+    const img = dock.querySelector(".dthumb img");
+    if (img) img.onerror = () => { img.parentElement.innerHTML = icon(ph); };
+  }
+  const active = j.status === "running" || j.status === "queued";
+  const downloading = j.status === "running" && /^download/.test(j.stage);
+  const key = [j.status, j.stage, j.percent, j.item, j.items, more].join("|");
+  if (dock._key !== key) {
+    dock._key = key;
+    dock.className = `dock ${j.status}`;
+    let st = jobStatus(j);
+    if (j.playlist && active && j.items) st = `${st} ${t().itemOf(Math.max(j.item, 1), j.items)}`;
+    if (downloading) st = `${st} · ${Math.floor(j.percent)}%`;
+    const ico = j.status === "done" ? icon("check") : j.status === "error" ? icon("circle-alert") : "";
+    dock.querySelector(".dline").innerHTML = `${ico}<span>${esc(st)}</span>`;
+    const m = dock.querySelector(".dmore");
+    m.hidden = !more; m.textContent = `+${more}`;
+    const meter = dock.querySelector(".meter");
+    meter.hidden = !active;
+    meter.classList.toggle("work", j.status === "running" && !downloading && j.stage !== "starting");
+    meter.classList.toggle("wait", j.status === "queued" || j.stage === "starting" || j.stage === "engine");
+    meter.style.setProperty("--p", downloading ? j.percent : 0);
+  }
+  dock.hidden = false;
+}
+let dockFrame = 0;
+const dockSoon = () => { if (!dockFrame) dockFrame = requestAnimationFrame(() => { dockFrame = 0; renderDock(); }); };
+addEventListener("scroll", dockSoon, { passive: true });
+addEventListener("resize", dockSoon);
+$("#dock").addEventListener("click", () => {
+  const el = rows.get($("#dock").dataset.id);
+  (el || $("#dls")).scrollIntoView({ block: "center" });
+  if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); }
+});
+
+/* A notification when a download ends while Siphon is not in front: it can take
+   a minute, long enough to be back in the DAW. The browser asks once, from the
+   first click on Download (it only asks during a click). */
+const CAN_NOTIFY = "Notification" in window;
+function askToNotify() {
+  if (CAN_NOTIFY && Notification.permission === "default") {
+    try { Notification.requestPermission().catch(() => {}); } catch { /* old callback-only API */ }
+  }
+}
+function notifyFinished(j) {
+  if (!CAN_NOTIFY || Notification.permission !== "granted") return;
+  if (document.visibilityState === "visible" && document.hasFocus()) return;   // the page shows it already
+  const title = j.private ? t().privateTitle : (j.title || "Siphon");
+  const body = j.status === "done" ? `${jobStatus(j)} · ${badgeText(j)}` : `${t().notifyFailed}. ${jobStatus(j)}`;
+  const thumb = j.private ? "" : safeImg(j.thumbnail);
+  try {
+    const n = new Notification(title, { body, tag: `siphon-${j.id}`, ...(thumb ? { icon: thumb } : {}) });
+    n.onclick = () => { window.focus(); n.close(); rows.get(j.id)?.scrollIntoView({ block: "center" }); };
+  } catch { /* a browser that only notifies from a service worker */ }
 }
 $("#list").addEventListener("click", async e => {
   const b = e.target.closest("[data-job-action]"); if (!b) return;
