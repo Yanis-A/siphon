@@ -2413,21 +2413,32 @@ def watchdog() -> None:
 
 
 def find_running_instance() -> int | None:
-    """Port of an already running Siphon, so a second launch just opens the page."""
+    """Port of an already running Siphon, so a second launch just opens the page.
+
+    The ports are tried all at once. On Windows a closed port does not refuse
+    at once but after its timeout, so one after the other they cost a cold
+    start some six seconds."""
+    from concurrent.futures import ThreadPoolExecutor
+
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for port in range(DEFAULT_PORT, DEFAULT_PORT + 20):
+
+    def probe(port: int) -> int | None:
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.3):
                 pass
         except OSError:
-            continue
+            return None
         try:
             with opener.open(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
                 if json.loads(r.read().decode()).get("app") == APP:
                     return port
         except Exception:
-            continue
-    return None
+            pass
+        return None
+
+    ports = range(DEFAULT_PORT, DEFAULT_PORT + 20)
+    with ThreadPoolExecutor(max_workers=len(ports)) as pool:
+        return next((p for p in pool.map(probe, ports) if p), None)
 
 
 def ask_to_open(port: int) -> bool:
