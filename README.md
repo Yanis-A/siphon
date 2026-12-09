@@ -39,6 +39,8 @@ Files go to `Downloads/Siphon` by default. Add more destinations from the settin
 
 The window is drawn by Chrome, Brave or Edge, the first one installed (every Windows has Edge, kept last because it signs a fresh profile in to your Microsoft account by itself; Siphon turns that off). It runs in a profile of its own under `data/window`, so it never mixes with your browsing, and it reopens where and at the size you left it. On a machine with none of them, or if you pick *A browser tab* in settings, Siphon opens in your usual browser instead.
 
+While a download runs out of sight, below the fold, a bar at the bottom of the window shows how it is going; click it to jump to the list. If Siphon is not in front when a download ends, it says so with a desktop notification (the browser asks once, at your first download).
+
 Siphon quits on its own about a minute and a half after you close its window, 10 minutes after you close its browser tab (never while something is downloading), or right away with the power button.
 
 ## Engine
@@ -77,7 +79,7 @@ Download only what you have the right to use.
 
 ## Releasing
 
-`python tools/build_release.py` builds the four archives into `dist/`, each with a standalone CPython from [python-build-standalone](https://github.com/astral-sh/python-build-standalone), checked against its published checksums. Pushing a tag that matches `VERSION` in `siphon/app.py` (`v1.1.0`) makes the *Release* workflow build them, launch each one on Windows, macOS and Linux until it answers with its engine installed, and prepare a draft release with them.
+`python tools/build_release.py` builds the four archives into `dist/`, each with a standalone CPython from [python-build-standalone](https://github.com/astral-sh/python-build-standalone), checked against its published checksums. Pushing a tag that matches `VERSION` in `siphon/app.py` (`v1.2.0`) makes the *Release* workflow build them, launch each one on Windows, macOS and Linux until it answers with its engine installed, and prepare a draft release with them.
 
 ## License
 
