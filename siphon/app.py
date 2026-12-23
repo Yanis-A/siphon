@@ -2057,6 +2057,8 @@ class Handler(BaseHTTPRequestHandler):
                               {"Content-Security-Policy": "default-src 'self'; img-src * data: blob:; "
                                "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
                                "connect-src 'self'; frame-ancestors 'none'"})
+        if path == "/icon.svg":
+            return self._send(200, (WEB / "icon.svg").read_bytes(), "image/svg+xml")
         m = re.fullmatch(r"/fonts/([a-z0-9-]+\.woff2)", path)
         if m and (WEB / "fonts" / m.group(1)).is_file():
             return self._send(200, (WEB / "fonts" / m.group(1)).read_bytes(), "font/woff2",
