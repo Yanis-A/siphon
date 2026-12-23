@@ -37,7 +37,7 @@ Siphon is not signed with a paid certificate, so Windows and macOS each warn onc
 
 Files go to `Downloads/Siphon` by default. Add more destinations from the settings (slider icon): each one is a folder plus the format it exists for, and they show up as a row of buttons under the download button.
 
-The window is drawn by Chrome, Brave or Edge, the first one installed (every Windows has Edge, kept last because it signs a fresh profile in to your Microsoft account by itself; Siphon turns that off). It runs in a profile of its own under `data/window`, so it never mixes with your browsing, and it reopens where and at the size you left it. On a machine with none of them, or if you pick *A browser tab* in settings, Siphon opens in your usual browser instead.
+The window is drawn by Chrome, Brave or Edge, the first one installed (every Windows has Edge, kept last because it signs a fresh profile in to your Microsoft account by itself; Siphon turns that off). It runs in a profile of its own under `data/window`, so it never mixes with your browsing, and it reopens where and at the size you left it. On Windows it stays narrow, since the page needs no more: maximizing gives it the full height at its own width, and maximizing again puts it back. On a machine with none of them, or if you pick *A browser tab* in settings, Siphon opens in your usual browser instead.
 
 While a download runs out of sight, below the fold, a bar at the bottom of the window shows how it is going; click it to jump to the list. If Siphon is not in front when a download ends, it says so with a desktop notification (the browser asks once, at your first download).
 

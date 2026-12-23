@@ -54,6 +54,7 @@ IDLE_EXIT_SECONDS = 10 * 60          # quit when no page has polled for this lon
 WINDOW_EXIT_SECONDS = 90
 WINDOW_SIZE = (860, 900)             # first opening; after that the window keeps what you gave it
 WINDOW_MIN = (480, 420)
+WINDOW_MAX_W = 900                  # the page is a 760 px column: any wider is empty margin
 OPEN_IN = ("window", "tab")
 ENGINE_UPDATE_EVERY = 20 * 3600      # yt-dlp: check roughly daily
 DENO_UPDATE_EVERY = 7 * 24 * 3600    # deno: weekly is plenty
@@ -1942,7 +1943,9 @@ def window_geometry(saved) -> tuple[int, int, int | None, int | None]:
     on a screen, otherwise a reasonable size in the middle of the main screen."""
     w, h = WINDOW_SIZE
     x = y = None
-    if isinstance(saved, dict) and all(isinstance(saved.get(k), int) for k in "xywh"):
+    # wider than allowed, it was saved while maximized: not a size anyone chose
+    if (isinstance(saved, dict) and all(isinstance(saved.get(k), int) for k in "xywh")
+            and saved["w"] <= WINDOW_MAX_W + 2):
         w, h, x, y = max(saved["w"], WINDOW_MIN[0]), max(saved["h"], WINDOW_MIN[1]), saved["x"], saved["y"]
     if not IS_WIN:
         return w, h, x, y
@@ -2072,6 +2075,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"app": APP, "version": VERSION, "folder": STATE.folder,
                                     "openIn": STATE.open_in, "windowAvailable": bool(STATE.app_browser),
                                     "canDrag": IS_WIN,
+                                    "maxWidth": WINDOW_MAX_W if IS_WIN else 0,
                                     "destinations": STATE.dests.public(),
                                     "cookiesFrom": STATE.engine.cookies_from, "browsers": list(COOKIE_BROWSERS),
                                     "engine": STATE.engine.snapshot(), "jobs": STATE.jobs.list()})
@@ -2289,9 +2293,15 @@ class Handler(BaseHTTPRequestHandler):
             for k, v in (STATE.window_opened or {}).items():
                 if abs(bounds[k] - v) <= 2:
                     bounds[k] = v
+            if IS_WIN and bounds["w"] > WINDOW_MAX_W + 2:
+                return self._json(200, {"ok": True})      # about to be narrowed by fit_window
             if bounds != STATE.window_bounds:
                 STATE.window_bounds = bounds
                 STATE.save_config()
+            return self._json(200, {"ok": True})
+
+        if path == "/api/window-fit":
+            threading.Thread(target=fit_window, daemon=True).start()
             return self._json(200, {"ok": True})
 
         if path == "/api/window-closed":
@@ -2490,9 +2500,8 @@ def open_window(url: str) -> bool:
     return True
 
 
-def _win_sharp_icon(exe: str, icons: dict) -> int:
-    """Give Siphon's window its icon from Siphon.ico; returns how many windows
-    matched. `icons` keeps the loaded handles, which must outlive the call."""
+def _win_siphon_windows(exe: str) -> list[int]:
+    """Handles of Siphon's own windows, drawn by the browser `exe`."""
     import ctypes
     from ctypes import wintypes
 
@@ -2501,12 +2510,6 @@ def _win_sharp_icon(exe: str, icons: dict) -> int:
     user32.EnumWindows.argtypes = [enum_proc, wintypes.LPARAM]
     user32.GetClassNameW.argtypes = user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user32.GetDpiForWindow.argtypes = [wintypes.HWND]
-    user32.LoadImageW.restype = wintypes.HANDLE
-    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
-                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
-    user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
-                                           wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
@@ -2537,6 +2540,23 @@ def _win_sharp_icon(exe: str, icons: dict) -> int:
         return True
 
     user32.EnumWindows(each, 0)
+    return found
+
+
+def _win_sharp_icon(exe: str, icons: dict) -> int:
+    """Give Siphon's window its icon from Siphon.ico; returns how many windows
+    matched. `icons` keeps the loaded handles, which must outlive the call."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")
+    user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                           wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    found = _win_siphon_windows(exe)
     for hwnd in found:
         dpi = user32.GetDpiForWindow(hwnd) or 96
         for kind, base in ((0, 16), (1, 32)):                      # ICON_SMALL, ICON_BIG
@@ -2548,6 +2568,89 @@ def _win_sharp_icon(exe: str, icons: dict) -> int:
             if icons[px] and now.value != icons[px]:
                 user32.SendMessageTimeoutW(hwnd, 0x80, kind, icons[px], 2, 500, ctypes.byref(now))   # WM_SETICON
     return len(found)
+
+
+FIT_LOCK = threading.Lock()
+BEFORE_TALL: dict = {}               # window -> where it was before it was made full height
+
+
+def fit_window() -> None:
+    """Keep Siphon's window no wider than the page has a use for.
+
+    A browser has no maximum size to set, so this puts the window right after
+    the fact. Maximizing gives the full height at the allowed width, as the zoom
+    button of a Mac window fits it to its content; again, and it goes back.
+    """
+    if not IS_WIN or not STATE or not STATE.app_browser or not FIT_LOCK.acquire(blocking=False):
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        user32, dwmapi = ctypes.WinDLL("user32"), ctypes.WinDLL("dwmapi")
+        user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        user32.GetAsyncKeyState.restype = ctypes.c_short
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.IsZoomed.argtypes = user32.IsIconic.argtypes = user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+        user32.MonitorFromWindow.restype = wintypes.HANDLE
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
+        user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+        dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))           # real pixels, on every screen
+
+        def rect(hwnd):
+            r = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(r))
+            return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+        # never pull on a window whose edge is still held
+        held = time.time()
+        while (user32.GetAsyncKeyState(1) < 0 or user32.GetAsyncKeyState(2) < 0) and time.time() - held < 30:
+            time.sleep(0.03)
+        for hwnd in _win_siphon_windows(STATE.app_browser[1]):
+            if user32.IsIconic(hwnd):
+                continue
+            widest = round(WINDOW_MAX_W * user32.GetDpiForWindow(hwnd) / 96)
+            zoomed = bool(user32.IsZoomed(hwnd))
+            if not zoomed and rect(hwnd)[2] <= widest + 2:
+                continue
+            info = MONITORINFO()
+            info.cbSize = ctypes.sizeof(MONITORINFO)
+            user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))
+            area = info.rcWork
+            if zoomed:
+                user32.ShowWindow(hwnd, 9)                                 # SW_RESTORE
+            x, y, w, h = rect(hwnd)
+            # the frame has invisible edges, which must hang outside the screen
+            seen = wintypes.RECT()
+            if dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(seen), ctypes.sizeof(seen)):
+                seen = wintypes.RECT(x, y, x + w, y + h)
+            left, top = seen.left - x, seen.top - y
+            right, bottom = x + w - seen.right, y + h - seen.bottom
+            if zoomed:
+                tall = (area.top - top, area.bottom - area.top + top + bottom)
+                if abs(y - tall[0]) <= 4 and abs(h - tall[1]) <= 4 and hwnd in BEFORE_TALL:
+                    x, y, w, h = BEFORE_TALL.pop(hwnd)
+                else:
+                    if w <= widest + 2:
+                        BEFORE_TALL[hwnd] = (x, y, w, h)
+                    x, w = x + (w - widest) // 2, widest
+                    y, h = tall
+            else:
+                w = widest
+            x = max(area.left - left, min(x, area.right + right - w))
+            user32.SetWindowPos(hwnd, None, x, y, w, h, 0x0014)            # NOZORDER | NOACTIVATE
+    except Exception as exc:
+        log.warning("could not fit the window: %s", exc)
+    finally:
+        FIT_LOCK.release()
 
 
 WINDOW_ICONS: dict = {}

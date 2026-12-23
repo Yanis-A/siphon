@@ -1386,7 +1386,15 @@ function reportBounds() {
   api("/api/window", b).catch(() => { sentBounds = ""; });
 }
 if (IN_WINDOW) {
-  addEventListener("resize", () => { clearTimeout(boundsTimer); boundsTimer = setTimeout(reportBounds, 600); });
+  // Too wide, or maximized: Siphon narrows the window. Not in full screen (F11),
+  // which is asked for on purpose.
+  let fitTimer = null;
+  const fitWindow = () => {
+    clearTimeout(fitTimer);
+    if (outerWidth <= S.maxWidth + 2 || matchMedia("(display-mode: fullscreen)").matches) return;
+    fitTimer = setTimeout(() => api("/api/window-fit", {}).catch(() => {}), 60);
+  };
+  addEventListener("resize", () => { fitWindow(); clearTimeout(boundsTimer); boundsTimer = setTimeout(reportBounds, 600); });
   // Closing the window should end Siphon soon, not 10 minutes later. Say so on
   // the way out: a keepalive request outlives the page. A reload says it too,
   // and the page that loads next takes it back.
@@ -2365,7 +2373,7 @@ document.addEventListener("keydown", e => {
 async function loadState() {
   try {
     const d = await api("/api/state");
-    S.folder = d.folder; S.jobs = d.jobs; S.engine = d.engine || {}; S.canDrag = !!d.canDrag;
+    S.folder = d.folder; S.jobs = d.jobs; S.engine = d.engine || {}; S.canDrag = !!d.canDrag; S.maxWidth = d.maxWidth || Infinity;
     if (d.destinations) S.dests = d.destinations;
     S.cookiesFrom = d.cookiesFrom || ""; S.browsers = d.browsers || [];
     S.openIn = d.openIn || "window"; S.windowAvailable = d.windowAvailable;
