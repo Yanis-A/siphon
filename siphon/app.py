@@ -1974,6 +1974,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             STATE.page_loaded = time.time()
             STATE.window_closed = 0.0         # a page is open again
+            threading.Thread(target=sharpen_window_icon, daemon=True).start()
             return self._json(200, {"app": APP, "version": VERSION, "folder": STATE.folder,
                                     "openIn": STATE.open_in, "windowAvailable": bool(STATE.app_browser),
                                     "destinations": STATE.dests.public(),
@@ -2381,6 +2382,83 @@ def open_window(url: str) -> bool:
         return False
     STATE.window_opened = {"w": w, "h": h, **({"x": x, "y": y} if x is not None and y is not None else {})}
     return True
+
+
+def _win_sharp_icon(exe: str, icons: dict) -> int:
+    """Give Siphon's window its icon from Siphon.ico; returns how many windows
+    matched. `icons` keeps the loaded handles, which must outlive the call."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [enum_proc, wintypes.LPARAM]
+    user32.GetClassNameW.argtypes = user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                           wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    def owner(hwnd) -> str:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        proc = kernel32.OpenProcess(0x1000, False, pid.value)      # PROCESS_QUERY_LIMITED_INFORMATION
+        if not proc:
+            return ""
+        buf, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        ok = kernel32.QueryFullProcessImageNameW(proc, 0, buf, ctypes.byref(size))
+        kernel32.CloseHandle(proc)
+        return buf.value if ok else ""
+
+    found = []
+
+    @enum_proc
+    def each(hwnd, _):
+        cls, title = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        user32.GetWindowTextW(hwnd, title, 64)
+        # exactly "Siphon": a tab in a normal window reads "Siphon - Google Chrome"
+        if cls.value == "Chrome_WidgetWin_1" and title.value == APP and owner(hwnd).lower() == exe.lower():
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(each, 0)
+    for hwnd in found:
+        dpi = user32.GetDpiForWindow(hwnd) or 96
+        for kind, base in ((0, 16), (1, 32)):                      # ICON_SMALL, ICON_BIG
+            px = round(base * dpi / 96)
+            if px not in icons:
+                icons[px] = user32.LoadImageW(None, str(BASE / "Siphon.ico"), 1, px, px, 0x10)
+            now = ctypes.c_size_t()
+            user32.SendMessageTimeoutW(hwnd, 0x7F, kind, 0, 2, 500, ctypes.byref(now))        # WM_GETICON
+            if icons[px] and now.value != icons[px]:
+                user32.SendMessageTimeoutW(hwnd, 0x80, kind, icons[px], 2, 500, ctypes.byref(now))   # WM_SETICON
+    return len(found)
+
+
+WINDOW_ICONS: dict = {}
+
+
+def sharpen_window_icon() -> None:
+    """Chrome makes an --app window's taskbar icon by enlarging the page's 16 px
+    favicon, which comes out blurred. Replace it, for a few seconds after a page
+    load: Chrome sets its own once the favicon is in, at no known moment."""
+    if not IS_WIN or not STATE or not STATE.app_browser:
+        return
+    try:
+        for _ in range(16):
+            _win_sharp_icon(STATE.app_browser[1], WINDOW_ICONS)
+            time.sleep(0.5)
+    except Exception as exc:
+        log.warning("could not set the window icon: %s", exc)
 
 
 def open_page() -> None:
