@@ -41,6 +41,8 @@ The window is drawn by Chrome, Brave or Edge, the first one installed (every Win
 
 While a download runs out of sight, below the fold, a bar at the bottom of the window shows how it is going; click it to jump to the list. If Siphon is not in front when a download ends, it says so with a desktop notification (the browser asks once, at your first download).
 
+On Windows, a finished download can be dragged from the list straight into a DAW or a folder. What the DAW gets is the file in your download folder, not a copy.
+
 Siphon quits on its own about a minute and a half after you close its window, 10 minutes after you close its browser tab (never while something is downloading), or right away with the power button.
 
 ## Engine

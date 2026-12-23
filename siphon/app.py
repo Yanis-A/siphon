@@ -1754,6 +1754,98 @@ def reveal_file(path: str) -> None:
         open_folder(str(Path(path).parent))
 
 
+def _win_data_object(shell32, paths: list[str]):
+    """The shell's own data object for these files, as Explorer makes one."""
+    import ctypes
+    from ctypes import wintypes
+
+    shell32.SHParseDisplayName.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+                                           wintypes.DWORD, ctypes.c_void_p]
+    shell32.SHParseDisplayName.restype = shell32.SHCreateShellItemArrayFromIDLists.restype = ctypes.HRESULT
+    shell32.SHCreateShellItemArrayFromIDLists.argtypes = [wintypes.UINT, ctypes.c_void_p,
+                                                          ctypes.POINTER(ctypes.c_void_p)]
+    shell32.ILFree.argtypes, shell32.ILFree.restype = [ctypes.c_void_p], None
+    iid = uuid.UUID("0000010e-0000-0000-C000-000000000046").bytes_le       # IDataObject
+    handler = uuid.UUID("b8c0bd9f-ed24-455c-83e6-d5390c4fe8c4").bytes_le   # BHID_DataObject
+    pidls = (ctypes.c_void_p * len(paths))()
+    items, obj = ctypes.c_void_p(), ctypes.c_void_p()
+    try:
+        for n, path in enumerate(paths):
+            one = ctypes.c_void_p()
+            shell32.SHParseDisplayName(os.path.normpath(path), None, ctypes.byref(one), 0, None)
+            pidls[n] = one.value
+        shell32.SHCreateShellItemArrayFromIDLists(len(paths), pidls, ctypes.byref(items))
+        table = ctypes.cast(items, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
+                           ctypes.c_void_p)(table[3])(items, None, handler, iid, ctypes.byref(obj))
+    finally:
+        _com_release(items)
+        for pidl in pidls:
+            if pidl:
+                shell32.ILFree(pidl)
+    return obj
+
+
+def _com_release(obj) -> None:
+    import ctypes
+    if obj:
+        table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])(obj)
+
+
+DRAG_LOCK = threading.Lock()
+
+
+def drag_files(paths: list[str]) -> None:
+    """Carry on, as a real Windows file drag, a drag begun on Siphon's page.
+
+    A page can only drag out a copy in a temporary folder, which a DAW project
+    would then point to. This one hands over the files where they are. Copy is
+    the only effect on offer, so a drop on a folder never moves the original.
+    """
+    if not DRAG_LOCK.acquire(blocking=False):
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32, ole32, shell32 = ctypes.WinDLL("user32"), ctypes.WinDLL("ole32"), ctypes.WinDLL("shell32")
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        user32.GetAsyncKeyState.restype = ctypes.c_short
+        user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        shell32.SHDoDragDrop.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD,
+                                         ctypes.POINTER(wintypes.DWORD)]
+        # Siphon is not DPI aware: without this, on a scaled screen the drop
+        # would aim at another spot than the one under the pointer
+        user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        if ole32.OleInitialize(None) < 0:
+            raise OSError("OleInitialize failed")
+        me, page, obj = threading.get_native_id(), 0, None
+        try:
+            obj = _win_data_object(shell32, paths)
+            button = 0x02 if user32.GetSystemMetrics(23) else 0x01             # SM_SWAPBUTTON
+            if user32.GetAsyncKeyState(button) >= 0:
+                return          # already let go: a drag begun now would drop by itself
+            # the pressed button belongs to the browser; sharing its input queue
+            # is what lets this thread take the drag over
+            page = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+            if page and not user32.AttachThreadInput(me, page, True):
+                page = 0
+            effect = wintypes.DWORD()
+            shell32.SHDoDragDrop(None, obj, None, 1, ctypes.byref(effect))     # DROPEFFECT_COPY
+        finally:
+            if page:
+                user32.AttachThreadInput(me, page, False)
+            _com_release(obj)
+            ole32.OleUninitialize()
+    except Exception as exc:
+        log.warning("could not drag the file out: %s", exc)
+    finally:
+        DRAG_LOCK.release()
+
+
 PICKER = r"""
 import sys
 import tkinter as tk
@@ -1977,6 +2069,7 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=sharpen_window_icon, daemon=True).start()
             return self._json(200, {"app": APP, "version": VERSION, "folder": STATE.folder,
                                     "openIn": STATE.open_in, "windowAvailable": bool(STATE.app_browser),
+                                    "canDrag": IS_WIN,
                                     "destinations": STATE.dests.public(),
                                     "cookiesFrom": STATE.engine.cookies_from, "browsers": list(COOKIE_BROWSERS),
                                     "engine": STATE.engine.snapshot(), "jobs": STATE.jobs.list()})
@@ -2304,6 +2397,17 @@ class Handler(BaseHTTPRequestHandler):
                     reveal_file(target)
             else:
                 open_folder(job.folder)
+            return self._json(200, {"ok": True})
+
+        m = re.fullmatch(r"/api/jobs/([0-9a-f]{12})/drag", path)
+        if m:
+            job = STATE.jobs.get(m.group(1))
+            if not job or not IS_WIN:
+                return self._json(404, {"error": "not_found"})
+            files = [f for f in job.files if os.path.isfile(f)]
+            if job.status != "done" or not files:
+                return self._json(404, {"error": "file_gone"})
+            threading.Thread(target=drag_files, args=(files,), daemon=True).start()
             return self._json(200, {"ok": True})
 
         if path == "/api/jobs/clear":

@@ -153,6 +153,12 @@ button:disabled{cursor:default}
 .job.error .jstat{color:var(--err)}
 .jdetail{font-size:12px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jact{display:flex;gap:2px}
+/* a finished download can be dragged out, by its grip or anywhere on the row */
+.job.drag{cursor:grab}
+.job.drag:hover{border-color:#4A5163}
+.job.drag:active{cursor:grabbing}
+.jgrip{width:28px;display:grid;place-items:center;color:var(--faint)}
+.job.drag:hover .jgrip{color:var(--text)}
 
 /* the meter: segmented like a channel level meter */
 .meter{--p:0;height:7px;position:relative;background:var(--seg);
@@ -427,7 +433,7 @@ button:disabled{cursor:default}
 
 <script>
 "use strict";
-const ICONS = {"clipboard-paste":"<path d=\"M11 14h10\"/> <path d=\"M16 4h2a2 2 0 0 1 2 2v1.344\"/> <path d=\"m17 18 4-4-4-4\"/> <path d=\"M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 1.793-1.113\"/> <rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/>","x":"<path d=\"M18 6 6 18\"/> <path d=\"m6 6 12 12\"/>","arrow-right":"<path d=\"M5 12h14\"/> <path d=\"m12 5 7 7-7 7\"/>","arrow-left":"<path d=\"M19 12H5\"/> <path d=\"m12 19-7-7 7-7\"/>","play":"<path d=\"M6 4.5v15l12-7.5z\"/>","pause":"<path d=\"M7 4.5h3.5v15H7z\"/> <path d=\"M13.5 4.5H17v15h-3.5z\"/>","scissors":"<circle cx=\"6\" cy=\"6\" r=\"3\"/> <path d=\"M8.12 8.12 12 12\"/> <path d=\"M20 4 8.12 15.88\"/> <circle cx=\"6\" cy=\"18\" r=\"3\"/> <path d=\"M14.8 14.8 20 20\"/>","plus":"<path d=\"M5 12h14\"/> <path d=\"M12 5v14\"/>","minus":"<path d=\"M5 12h14\"/>","circle-help":"<circle cx=\"12\" cy=\"12\" r=\"10\"/> <path d=\"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3\"/> <path d=\"M12 17h.01\"/>","music":"<path d=\"M9 18V5l12-2v13\"/> <circle cx=\"6\" cy=\"18\" r=\"3\"/> <circle cx=\"18\" cy=\"16\" r=\"3\"/>","clapperboard":"<path d=\"m12.296 3.464 3.02 3.956\"/> <path d=\"M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z\"/> <path d=\"M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/> <path d=\"m6.18 5.276 3.1 3.899\"/>","list-video":"<path d=\"M21 5H3\"/> <path d=\"M10 12H3\"/> <path d=\"M10 19H3\"/> <path d=\"M15 12.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997a1 1 0 0 1-1.517-.86z\"/>","folder-open":"<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"/>","download":"<path d=\"M12 15V3\"/> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/> <path d=\"m7 10 5 5 5-5\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","circle-alert":"<circle cx=\"12\" cy=\"12\" r=\"10\"/> <line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/> <line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/> <path d=\"M3 3v5h5\"/>","settings-2":"<path d=\"M14 17H5\"/> <path d=\"M19 7h-9\"/> <circle cx=\"17\" cy=\"17\" r=\"3\"/> <circle cx=\"7\" cy=\"7\" r=\"3\"/>","power":"<path d=\"M12 2v10\"/> <path d=\"M18.4 6.6a9 9 0 1 1-12.77.04\"/>","loader-circle":"<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>","refresh-cw":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/> <path d=\"M21 3v5h-5\"/> <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/> <path d=\"M8 16H3v5\"/>","arrow-down-to-line":"<path d=\"M12 17V3\"/> <path d=\"m6 11 6 6 6-6\"/> <path d=\"M19 21H5\"/>","link":"<path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\"/> <path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\"/>","volume-x":"<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/> <line x1=\"22\" x2=\"16\" y1=\"9\" y2=\"15\"/> <line x1=\"16\" x2=\"22\" y1=\"9\" y2=\"15\"/>","eye-off":"<path d=\"M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49\"/> <path d=\"M14.084 14.158a3 3 0 0 1-4.242-4.242\"/> <path d=\"M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143\"/> <path d=\"m2 2 20 20\"/>","file-archive":"<path d=\"M10 12v-1\"/> <path d=\"M10 18v-2\"/> <path d=\"M10 7V6\"/> <path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/> <path d=\"M15.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v16a2 2 0 0 0 .274 1.01\"/> <circle cx=\"10\" cy=\"20\" r=\"2\"/>"};
+const ICONS = {"grip-vertical":'<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>',"clipboard-paste":"<path d=\"M11 14h10\"/> <path d=\"M16 4h2a2 2 0 0 1 2 2v1.344\"/> <path d=\"m17 18 4-4-4-4\"/> <path d=\"M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 1.793-1.113\"/> <rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/>","x":"<path d=\"M18 6 6 18\"/> <path d=\"m6 6 12 12\"/>","arrow-right":"<path d=\"M5 12h14\"/> <path d=\"m12 5 7 7-7 7\"/>","arrow-left":"<path d=\"M19 12H5\"/> <path d=\"m12 19-7-7 7-7\"/>","play":"<path d=\"M6 4.5v15l12-7.5z\"/>","pause":"<path d=\"M7 4.5h3.5v15H7z\"/> <path d=\"M13.5 4.5H17v15h-3.5z\"/>","scissors":"<circle cx=\"6\" cy=\"6\" r=\"3\"/> <path d=\"M8.12 8.12 12 12\"/> <path d=\"M20 4 8.12 15.88\"/> <circle cx=\"6\" cy=\"18\" r=\"3\"/> <path d=\"M14.8 14.8 20 20\"/>","plus":"<path d=\"M5 12h14\"/> <path d=\"M12 5v14\"/>","minus":"<path d=\"M5 12h14\"/>","circle-help":"<circle cx=\"12\" cy=\"12\" r=\"10\"/> <path d=\"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3\"/> <path d=\"M12 17h.01\"/>","music":"<path d=\"M9 18V5l12-2v13\"/> <circle cx=\"6\" cy=\"18\" r=\"3\"/> <circle cx=\"18\" cy=\"16\" r=\"3\"/>","clapperboard":"<path d=\"m12.296 3.464 3.02 3.956\"/> <path d=\"M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z\"/> <path d=\"M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/> <path d=\"m6.18 5.276 3.1 3.899\"/>","list-video":"<path d=\"M21 5H3\"/> <path d=\"M10 12H3\"/> <path d=\"M10 19H3\"/> <path d=\"M15 12.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997a1 1 0 0 1-1.517-.86z\"/>","folder-open":"<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"/>","download":"<path d=\"M12 15V3\"/> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/> <path d=\"m7 10 5 5 5-5\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","circle-alert":"<circle cx=\"12\" cy=\"12\" r=\"10\"/> <line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/> <line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/> <path d=\"M3 3v5h5\"/>","settings-2":"<path d=\"M14 17H5\"/> <path d=\"M19 7h-9\"/> <circle cx=\"17\" cy=\"17\" r=\"3\"/> <circle cx=\"7\" cy=\"7\" r=\"3\"/>","power":"<path d=\"M12 2v10\"/> <path d=\"M18.4 6.6a9 9 0 1 1-12.77.04\"/>","loader-circle":"<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>","refresh-cw":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/> <path d=\"M21 3v5h-5\"/> <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/> <path d=\"M8 16H3v5\"/>","arrow-down-to-line":"<path d=\"M12 17V3\"/> <path d=\"m6 11 6 6 6-6\"/> <path d=\"M19 21H5\"/>","link":"<path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\"/> <path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\"/>","volume-x":"<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/> <line x1=\"22\" x2=\"16\" y1=\"9\" y2=\"15\"/> <line x1=\"16\" x2=\"22\" y1=\"9\" y2=\"15\"/>","eye-off":"<path d=\"M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49\"/> <path d=\"M14.084 14.158a3 3 0 0 1-4.242-4.242\"/> <path d=\"M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143\"/> <path d=\"m2 2 20 20\"/>","file-archive":"<path d=\"M10 12v-1\"/> <path d=\"M10 18v-2\"/> <path d=\"M10 7V6\"/> <path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/> <path d=\"M15.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v16a2 2 0 0 0 .274 1.01\"/> <circle cx=\"10\" cy=\"20\" r=\"2\"/>"};
 const icon = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 
 /* ───────── strings ───────── */
@@ -482,7 +488,7 @@ const T = {
     savingTo: "Saving to", change: "Change", openFolder: "Open folder", folder: "Download folder",
     downloads: "Downloads", clearFinished: "Clear finished", showDownloads: "Show downloads", notifyFailed: "Download failed",
     playlist: "Playlist", album: "Album", videosN: n => `${n} ${n === 1 ? "video" : "videos"}`,
-    cancel: "Cancel", reveal: "Show in folder", saveCopy: "Save a copy", retry: "Retry",
+    cancel: "Cancel", reveal: "Show in folder", dragOut: "Drag to your DAW or a folder", saveCopy: "Save a copy", retry: "Retry",
     itemOf: (i, n) => `${i} of ${n}`, left: t => `${t} left`,
     savedN: n => `${n} ${n === 1 ? "file" : "files"} saved`, savedFailed: (n, f) => `${n} saved, ${f} failed`,
     alreadyThere: "Already in your folder",
@@ -520,7 +526,7 @@ const T = {
       engine: "The download engine is broken. Update it in settings.",
       bad_format: "That format isn't available for this link.",
       bad_request: "Siphon sent a request the server refused.",
-      not_found: "That download no longer exists.",
+      not_found: "That download no longer exists.", file_gone: "The file is no longer in its folder: it was moved, renamed or deleted.",
       forbidden: "Siphon refused the request. Reload the page.",
       bad_destination: "That destination could not be saved.",
       no_tracklist: "No tracklist found in the comments.",
@@ -584,7 +590,7 @@ const T = {
     savingTo: "Enregistrement dans", change: "Changer", openFolder: "Ouvrir le dossier", folder: "Dossier de téléchargement",
     downloads: "Téléchargements", clearFinished: "Effacer les terminés", showDownloads: "Voir les téléchargements", notifyFailed: "Échec du téléchargement",
     playlist: "Playlist", album: "Album", videosN: n => `${n} ${n === 1 ? "vidéo" : "vidéos"}`,
-    cancel: "Annuler", reveal: "Afficher dans le dossier", saveCopy: "Enregistrer une copie", retry: "Réessayer",
+    cancel: "Annuler", reveal: "Afficher dans le dossier", dragOut: "Glisser vers ton DAW ou un dossier", saveCopy: "Enregistrer une copie", retry: "Réessayer",
     itemOf: (i, n) => `${i} sur ${n}`, left: t => `encore ${t}`,
     savedN: n => `${n} ${n === 1 ? "fichier enregistré" : "fichiers enregistrés"}`, savedFailed: (n, f) => `${n} enregistrés, ${f} en échec`,
     alreadyThere: "Déjà dans ton dossier",
@@ -622,7 +628,7 @@ const T = {
       engine: "Le moteur de téléchargement est cassé. Mets-le à jour dans les réglages.",
       bad_format: "Ce format n’est pas disponible pour ce lien.",
       bad_request: "Siphon a envoyé une requête que le serveur a refusée.",
-      not_found: "Ce téléchargement n’existe plus.",
+      not_found: "Ce téléchargement n’existe plus.", file_gone: "Le fichier n’est plus dans son dossier : il a été déplacé, renommé ou supprimé.",
       forbidden: "Siphon a refusé la requête. Recharge la page.",
       bad_destination: "Cette destination n’a pas pu être enregistrée.",
       no_tracklist: "Aucune tracklist trouvée dans les commentaires.",
@@ -1160,6 +1166,8 @@ function updateRow(el, j, force) {
   if (!force && el._key === key) return;
   el._key = key;
   el.className = `job ${j.status}${el.classList.contains("flash") ? " flash" : ""}`;
+  const drag = S.canDrag && j.status === "done" && j.files.length > 0;
+  el.draggable = drag; el.classList.toggle("drag", drag);
   const active = j.status === "running" || j.status === "queued";
   const downloading = j.status === "running" && /^download/.test(j.stage);
   const parts = [`<span class="badge">${j.playlist ? icon("list-video") : ""}${esc(badgeText(j))}</span>`];
@@ -1195,10 +1203,10 @@ function updateRow(el, j, force) {
   // every time destroys a focused or hovered Cancel, so only touch them when
   // the set of actions really changes.
   const jact = el.querySelector(".jact");
-  const actKey = `${lang}|${acts.map(a => a[0]).join(",")}`;
+  const actKey = `${lang}|${drag}|${acts.map(a => a[0]).join(",")}`;
   if (jact._key !== actKey) {
     jact._key = actKey;
-    jact.innerHTML = acts.map(([a, ic, label]) => `<button type="button" class="icon-btn" data-job-action="${a}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}</button>`).join("");
+    jact.innerHTML = (drag ? `<span class="jgrip" title="${esc(t().dragOut)}">${icon("grip-vertical")}</span>` : "") + acts.map(([a, ic, label]) => `<button type="button" class="icon-btn" data-job-action="${a}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}</button>`).join("");
   }
 }
 function renderJobs(force) {
@@ -1346,6 +1354,18 @@ $("#list").addEventListener("click", async e => {
   } catch (err) {
     if (!aborted(err)) showActionError(err);   // a swallowed failure looks like a dead button
   }
+});
+/* The page only notices the drag; Siphon then runs it as a Windows file drag,
+   so what lands in the DAW is the file in its folder, not a temporary copy. */
+$("#list").addEventListener("dragstart", e => {
+  const row = e.target.closest?.(".job.drag"); if (!row) return;
+  e.preventDefault();
+  api(`/api/jobs/${row.dataset.id}/drag`, {}).then(clearActionError, err => { if (!aborted(err)) showActionError(err); });
+});
+// let go over Siphon itself, a file would open in place of the page
+for (const type of ["dragover", "drop"]) addEventListener(type, e => {
+  if (!e.dataTransfer?.types.includes("Files")) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = "none";
 });
 $("#clearDone").addEventListener("click", async () => {
   try { const d = await api("/api/jobs/clear", {}); S.jobs = d.jobs; renderJobs(); clearActionError(); }
@@ -2347,7 +2367,7 @@ document.addEventListener("keydown", e => {
 async function loadState() {
   try {
     const d = await api("/api/state");
-    S.folder = d.folder; S.jobs = d.jobs; S.engine = d.engine || {};
+    S.folder = d.folder; S.jobs = d.jobs; S.engine = d.engine || {}; S.canDrag = !!d.canDrag;
     if (d.destinations) S.dests = d.destinations;
     S.cookiesFrom = d.cookiesFrom || ""; S.browsers = d.browsers || [];
     S.openIn = d.openIn || "window"; S.windowAvailable = d.windowAvailable;
