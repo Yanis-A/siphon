@@ -81,7 +81,7 @@ Download only what you have the right to use.
 
 ## Releasing
 
-`python tools/build_release.py` builds the four archives into `dist/`, each with a standalone CPython from [python-build-standalone](https://github.com/astral-sh/python-build-standalone), checked against its published checksums. Pushing a tag that matches `VERSION` in `siphon/app.py` (`v1.2.0`) makes the *Release* workflow build them, launch each one on Windows, macOS and Linux until it answers with its engine installed, and prepare a draft release with them.
+`python tools/build_release.py` builds the four archives into `dist/`, each with a standalone CPython from [python-build-standalone](https://github.com/astral-sh/python-build-standalone), checked against its published checksums. Pushing a tag that matches `VERSION` in `siphon/app.py` (`v1.3.0`) makes the *Release* workflow build them, launch each one on Windows, macOS and Linux until it answers with its engine installed, and prepare a draft release with them.
 
 ## License
 
